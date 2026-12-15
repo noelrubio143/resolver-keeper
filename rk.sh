@@ -46,7 +46,8 @@ install_cmd() {
   else return 0; fi
   if [ "$SELF" != "$d/rk" ]; then cp "$SELF" "$d/rk" 2>/dev/null && chmod +x "$d/rk"; fi
   # "menu" din ang command, pero hindi papatungan ang ibang "menu" (hal. ng MYSCRIPT sa VPS)
-  if ! command -v menu >/dev/null 2>&1 || cmp -s "$d/menu" "$d/rk" 2>/dev/null; then
+  local m; m="$(type -P menu 2>/dev/null)"
+  if [ -z "$m" ] || grep -q 'RESOLVER KEEPER' "$m" 2>/dev/null; then
     cp "$d/rk" "$d/menu" 2>/dev/null && chmod +x "$d/menu"
   fi
 }
@@ -291,7 +292,7 @@ view_bg() {
   trap - INT; printf '\033[?25h\n'
 }
 
-menu() {
+main_menu() {
   local c bg
   while true; do
     load_lists
@@ -330,5 +331,5 @@ need_dig
 case "$1" in
   --daemon) daemon_loop ;;
   run) monitor_fg ;;
-  *) install_cmd; menu ;;
+  *) install_cmd; main_menu ;;
 esac
