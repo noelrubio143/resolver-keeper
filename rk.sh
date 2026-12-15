@@ -129,9 +129,11 @@ remove_items() {
 }
 
 # --- Test ng isang resolver: sumasagot ba, at nare-resolve ba ang NS mo ---
+# $2 = file kung saan isusulat ang detalye kada NS (✓ / ✗)
 check_one() {
-  local r="$1" ok=0 res=0 tot=0 best=9999 out ms name ns why="" ip="" ans t
+  local r="$1" det="$2" ok=0 res=0 tot=0 best=9999 out ms name ns why="" ip="" ans t got
   local -a targets
+  : > "$det"
   if [ ${#NSL[@]} -eq 0 ]; then targets=("google.com"); else targets=("${NSL[@]}"); fi
   for ns in "${targets[@]}"; do
     tot=$((tot+1))
@@ -141,23 +143,27 @@ check_one() {
       ok=$((ok+1))
       ms=$(grep -o 'Query time: [0-9]*' <<<"$out" | grep -o '[0-9]*$'); ms=${ms:-0}
       (( ms < best )) && best=$ms
+      echo "${G}✓${N} $ns ${ms}ms" >> "$det"
       continue
     fi
     why=$(grep -o 'status: [A-Z]*' <<<"$out" | head -1 | cut -d' ' -f2)
     why=${why:-timeout}
+    got=0
     # Tahimik ang probe (hal. naka-VPN): tingnan kung nare-resolve ng resolver ang mismong NS mo
     if [ ${#NSL[@]} -gt 0 ]; then
       for t in A NS; do
         out=$(dig @"$r" "$ns" "$t" +time=$DIG_TIMEOUT +tries=1 +noall +answer +comments +stats 2>&1)
         ans=$(grep -E 'IN[[:space:]]+(A|AAAA|NS|CNAME)[[:space:]]' <<<"$out" | grep -v '^;' | head -1 | awk '{print $NF}')
         if [ -n "$ans" ]; then
-          res=$((res+1)); [ -z "$ip" ] && ip="$ans"
+          res=$((res+1)); got=1; [ -z "$ip" ] && ip="$ans"
           ms=$(grep -o 'Query time: [0-9]*' <<<"$out" | grep -o '[0-9]*$'); ms=${ms:-0}
           (( ms < best )) && best=$ms
+          echo "${G}✓${N} $ns → $ans ${ms}ms" >> "$det"
           break
         fi
       done
     fi
+    [ $got -eq 0 ] && echo "${R}✗${N} $ns ($why)" >> "$det"
   done
   if (( ok == 0 && res == 0 )); then
     # Walang sagot ang NS: subukan kung buhay pa ang mismong resolver
@@ -181,12 +187,12 @@ cycle() {
   pids+=($!)
   for r in "${RSL[@]}"; do
     while (( $(jobs -rp | wc -l) >= MAXJOBS )); do sleep 0.1; done
-    check_one "$r" > "$tmp/$i" &
+    check_one "$r" "$tmp/$i.d" > "$tmp/$i" &
     pids+=($!)
     i=$((i+1))
   done
   wait "${pids[@]}" 2>/dev/null
-  local lines="" alive="" up=0 down=0 ok res tot ms why ip mark st t
+  local lines="" alive="" up=0 down=0 ok res tot ms why ip mark st t d
   i=0
   for r in "${RSL[@]}"; do
     ok=0; res=0; tot=0; ms=0; why=""; ip="-"
@@ -206,6 +212,9 @@ cycle() {
     fi
     t="v4"; [[ "$r" == *:* ]] && t="v6"
     lines+="$mark $r $t $st"$'\n'
+    if [ ${#RSL[@]} -le 10 ] && [ -s "$tmp/$i.d" ]; then
+      while IFS= read -r d; do lines+="   $d"$'\n'; done < "$tmp/$i.d"
+    fi
     i=$((i+1))
   done
   local v6s
