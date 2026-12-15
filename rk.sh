@@ -151,13 +151,16 @@ cycle() {
   load_lists
   local tmp; tmp=$(mktemp -d)
   local i=0 r
+  local -a pids=()
   ( if dig -6 +short +time=2 +tries=1 @2001:4860:4860::8888 google.com AAAA 2>/dev/null | grep -q .; then echo ok; else echo no; fi > "$tmp/v6" ) &
+  pids+=($!)
   for r in "${RSL[@]}"; do
     while (( $(jobs -rp | wc -l) >= MAXJOBS )); do sleep 0.1; done
     check_one "$r" > "$tmp/$i" &
+    pids+=($!)
     i=$((i+1))
   done
-  wait
+  wait "${pids[@]}" 2>/dev/null
   local lines="" alive="" up=0 down=0 ok tot ms mark st t
   i=0
   for r in "${RSL[@]}"; do
@@ -197,7 +200,9 @@ monitor_fg() {
   load_lists
   [ ${#RSL[@]} -eq 0 ] && { msg "Walang resolver pa. Gamitin muna ang option 2."; return; }
   STOP=0; trap 'STOP=1' INT
-  printf '\033[2J\033[?25l'
+  printf '\033[2J\033[H'
+  echo "Sinusubukan ang ${#RSL[@]} resolver... sandali lang."
+  printf '\033[?25l'
   local t0 rem
   while [ $STOP -eq 0 ]; do
     t0=$SECONDS
@@ -225,6 +230,7 @@ start_bg() {
   if daemon_running; then msg "Tumatakbo na sa background (PID $(cat "$PIDF"))."; return; fi
   nohup "$SELF" --daemon >/dev/null 2>&1 &
   echo $! > "$PIDF"
+  disown 2>/dev/null
   command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
   msg "${G}Tumatakbo na sa background.${N} Gamitin ang option 7 para makita."
 }
