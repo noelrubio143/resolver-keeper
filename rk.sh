@@ -11,7 +11,7 @@ ALIVE_FILE="$CONF/alive.txt"
 STATUS="$CONF/status.txt"
 PIDF="$CONF/daemon.pid"
 INTERVAL=5
-DIG_TIMEOUT=3
+DIG_TIMEOUT=2
 MAXJOBS=30
 SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
 
@@ -132,12 +132,13 @@ remove_items() {
 # --- Test ng isang resolver: sumasagot ba, at nare-resolve ba ang NS mo ---
 # $2 = file kung saan isusulat ang detalye kada NS (✓ / ✗)
 check_one() {
-  local r="$1" det="$2" ok=0 res=0 tot=0 best=9999 out ms name ns why="" ip="" ans t got
+  local r="$1" det="$2" ok=0 res=0 tot=0 best=9999 out ms name ns why="" ip="" ans t got dead=0
   local -a targets
   : > "$det"
   if [ ${#NSL[@]} -eq 0 ]; then targets=("google.com"); else targets=("${NSL[@]}"); fi
   for ns in "${targets[@]}"; do
     tot=$((tot+1))
+    if [ $dead -eq 1 ]; then echo "${R}✗${N} $ns (timeout)" >> "$det"; continue; fi
     if [ ${#NSL[@]} -eq 0 ]; then name="$ns"; else name="$RANDOM$RANDOM.$ns"; fi
     out=$(dig @"$r" "$name" A +time=$DIG_TIMEOUT +tries=1 +noall +comments +stats 2>&1)
     if grep -qE 'status: (NOERROR|NXDOMAIN)' <<<"$out"; then
@@ -162,6 +163,10 @@ check_one() {
           echo "${G}✓${N} $ns → $ans ${ms}ms" >> "$det"
           break
         fi
+        if grep -qE 'timed out|no servers|communications error' <<<"$out"; then
+          [ "$why" = "timeout" ] && dead=1
+          break
+        fi
       done
     fi
     [ $got -eq 0 ] && echo "${R}✗${N} $ns ($why)" >> "$det"
@@ -184,7 +189,7 @@ cycle() {
   local tmp; tmp=$(mktemp -d)
   local i=0 r
   local -a pids=()
-  ( if dig -6 +short +time=2 +tries=1 @2001:4860:4860::8888 google.com AAAA 2>/dev/null | grep -q .; then echo ok; else echo no; fi > "$tmp/v6" ) &
+  ( if dig -6 +short +time=2 +tries=1 @2001:4860:4860::8888 google.com AAAA 2>/dev/null | grep -v '^;' | grep -q .; then echo ok; else echo no; fi > "$tmp/v6" ) &
   pids+=($!)
   for r in "${RSL[@]}"; do
     while (( $(jobs -rp | wc -l) >= MAXJOBS )); do sleep 0.1; done
