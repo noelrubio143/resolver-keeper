@@ -128,9 +128,9 @@ remove_items() {
   msg "Tapos."
 }
 
-# --- Test ng isang resolver: ilang NS ang sumagot at gaano kabilis ---
+# --- Test ng isang resolver: sumasagot ba, at nare-resolve ba ang NS mo ---
 check_one() {
-  local r="$1" ok=0 tot=0 best=9999 out ms name ns why=""
+  local r="$1" ok=0 res=0 tot=0 best=9999 out ms name ns why="" ip="" ans t
   local -a targets
   if [ ${#NSL[@]} -eq 0 ]; then targets=("google.com"); else targets=("${NSL[@]}"); fi
   for ns in "${targets[@]}"; do
@@ -141,13 +141,34 @@ check_one() {
       ok=$((ok+1))
       ms=$(grep -o 'Query time: [0-9]*' <<<"$out" | grep -o '[0-9]*$'); ms=${ms:-0}
       (( ms < best )) && best=$ms
-    else
-      why=$(grep -o 'status: [A-Z]*' <<<"$out" | head -1 | cut -d' ' -f2)
-      why=${why:-timeout}
+      continue
+    fi
+    why=$(grep -o 'status: [A-Z]*' <<<"$out" | head -1 | cut -d' ' -f2)
+    why=${why:-timeout}
+    # Tahimik ang probe (hal. naka-VPN): tingnan kung nare-resolve ng resolver ang mismong NS mo
+    if [ ${#NSL[@]} -gt 0 ]; then
+      for t in A NS; do
+        out=$(dig @"$r" "$ns" "$t" +time=$DIG_TIMEOUT +tries=1 +noall +answer +comments +stats 2>&1)
+        ans=$(grep -E 'IN[[:space:]]+(A|AAAA|NS|CNAME)[[:space:]]' <<<"$out" | grep -v '^;' | head -1 | awk '{print $NF}')
+        if [ -n "$ans" ]; then
+          res=$((res+1)); [ -z "$ip" ] && ip="$ans"
+          ms=$(grep -o 'Query time: [0-9]*' <<<"$out" | grep -o '[0-9]*$'); ms=${ms:-0}
+          (( ms < best )) && best=$ms
+          break
+        fi
+      done
     fi
   done
+  if (( ok == 0 && res == 0 )); then
+    # Walang sagot ang NS: subukan kung buhay pa ang mismong resolver
+    out=$(dig @"$r" google.com A +time=$DIG_TIMEOUT +tries=1 +noall +comments +stats 2>&1)
+    if grep -q 'status: NOERROR' <<<"$out"; then
+      ms=$(grep -o 'Query time: [0-9]*' <<<"$out" | grep -o '[0-9]*$')
+      echo "0 0 $tot ${ms:-0} silent -"; return
+    fi
+  fi
   (( best == 9999 )) && best=0
-  echo "$ok $tot $best ${why:-ok}"
+  echo "$ok $res $tot $best ${why:-ok} ${ip:--}"
 }
 
 # --- Isang ikot: test lahat, isulat ang status at alive list ---
@@ -165,13 +186,19 @@ cycle() {
     i=$((i+1))
   done
   wait "${pids[@]}" 2>/dev/null
-  local lines="" alive="" up=0 down=0 ok tot ms why mark st t
+  local lines="" alive="" up=0 down=0 ok res tot ms why ip mark st t
   i=0
   for r in "${RSL[@]}"; do
-    ok=0; tot=0; ms=0; why=""
-    read -r ok tot ms why < "$tmp/$i" 2>/dev/null
+    ok=0; res=0; tot=0; ms=0; why=""; ip="-"
+    read -r ok res tot ms why ip < "$tmp/$i" 2>/dev/null
     if [ "${ok:-0}" -gt 0 ]; then
       FAILS[$r]=0; up=$((up+1)); mark="${G}●${N}"; st="${ok}/${tot} ${ms}ms"
+      alive+="$r"$'\n'
+    elif [ "${res:-0}" -gt 0 ]; then
+      FAILS[$r]=0; up=$((up+1)); mark="${G}●${N}"; st="NS ✓ ${ip} ${res}/${tot} ${ms}ms"
+      alive+="$r"$'\n'
+    elif [ "$why" = "silent" ]; then
+      FAILS[$r]=0; up=$((up+1)); mark="${G}●${N}"; st="buhay ${ms}ms ${Y}(NS tahimik)${N}"
       alive+="$r"$'\n'
     else
       FAILS[$r]=$(( ${FAILS[$r]:-0} + 1 )); down=$((down+1)); mark="${R}●${N}"
