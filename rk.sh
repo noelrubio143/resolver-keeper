@@ -11,6 +11,7 @@ ALIVE_FILE="$CONF/alive.txt"
 STATUS="$CONF/status.txt"
 PIDF="$CONF/daemon.pid"
 INTERVAL=5
+DIG_TIMEOUT=3
 MAXJOBS=30
 SELF="$(readlink -f "$0" 2>/dev/null || echo "$0")"
 
@@ -129,21 +130,24 @@ remove_items() {
 
 # --- Test ng isang resolver: ilang NS ang sumagot at gaano kabilis ---
 check_one() {
-  local r="$1" ok=0 tot=0 best=9999 out ms name ns
+  local r="$1" ok=0 tot=0 best=9999 out ms name ns why=""
   local -a targets
   if [ ${#NSL[@]} -eq 0 ]; then targets=("google.com"); else targets=("${NSL[@]}"); fi
   for ns in "${targets[@]}"; do
     tot=$((tot+1))
     if [ ${#NSL[@]} -eq 0 ]; then name="$ns"; else name="$RANDOM$RANDOM.$ns"; fi
-    out=$(dig @"$r" "$name" A +time=2 +tries=1 +noall +comments +stats 2>&1)
+    out=$(dig @"$r" "$name" A +time=$DIG_TIMEOUT +tries=1 +noall +comments +stats 2>&1)
     if grep -qE 'status: (NOERROR|NXDOMAIN)' <<<"$out"; then
       ok=$((ok+1))
       ms=$(grep -o 'Query time: [0-9]*' <<<"$out" | grep -o '[0-9]*$'); ms=${ms:-0}
       (( ms < best )) && best=$ms
+    else
+      why=$(grep -o 'status: [A-Z]*' <<<"$out" | head -1 | cut -d' ' -f2)
+      why=${why:-timeout}
     fi
   done
   (( best == 9999 )) && best=0
-  echo "$ok $tot $best"
+  echo "$ok $tot $best ${why:-ok}"
 }
 
 # --- Isang ikot: test lahat, isulat ang status at alive list ---
@@ -161,17 +165,17 @@ cycle() {
     i=$((i+1))
   done
   wait "${pids[@]}" 2>/dev/null
-  local lines="" alive="" up=0 down=0 ok tot ms mark st t
+  local lines="" alive="" up=0 down=0 ok tot ms why mark st t
   i=0
   for r in "${RSL[@]}"; do
-    ok=0; tot=0; ms=0
-    read -r ok tot ms < "$tmp/$i" 2>/dev/null
+    ok=0; tot=0; ms=0; why=""
+    read -r ok tot ms why < "$tmp/$i" 2>/dev/null
     if [ "${ok:-0}" -gt 0 ]; then
       FAILS[$r]=0; up=$((up+1)); mark="${G}●${N}"; st="${ok}/${tot} ${ms}ms"
       alive+="$r"$'\n'
     else
       FAILS[$r]=$(( ${FAILS[$r]:-0} + 1 )); down=$((down+1)); mark="${R}●${N}"
-      st="${R}DOWN${N} x${FAILS[$r]} (sinusubukan ulit)"
+      st="${R}DOWN${N} x${FAILS[$r]} (${why:-timeout})"
     fi
     t="v4"; [[ "$r" == *:* ]] && t="v6"
     lines+="$mark $r $t $st"$'\n'
